@@ -35,7 +35,9 @@ def test_revision_chain_marks_future_unavailable(session):
 
 
 def test_order_of_delivery_does_not_change_replay(session):
-    rescan_reversed_replay=rescan_for_decision(reversed(session.source.rows),session.clock)
+    all_records = session.source.rows + tuple(
+        record for entry in session.source.disputes for record in entry.variants)
+    rescan_reversed_replay=rescan_for_decision(reversed(all_records),session.clock,session.source.dispute_keys)
     assert rescan_reversed_replay.fit.booked==session.replay.fit.booked
     assert rescan_reversed_replay.live==session.replay.live
 

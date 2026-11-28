@@ -33,6 +33,9 @@ def rescan_judge(ticket, signal, mapping, support, model):
     rescan_reasons = rescan_errors + support.reasons
     if mapping.status in {'NO_LABELS', 'SINGLE_CLASS', 'LOW_SUPPORT'}:
         rescan_reasons += ('CALIBRATION_REVIEW',)
+    # 最坏情况漏页风险：取校准区间上界，并截断到概率定义域。
+    rescan_worst_case = min(1.0, max(0.0, band[1]))
     return rescan_Candidate(ticket.reference, ticket.area, round(prediction,6), tuple(round(v,6) for v in band),
                      max(1,ceil(request)), round(rescan_priority,8), rescan_reasons, threshold,
-                     tuple(rescan_feature_facts(ticket.readings)), rescan_deadline, ticket.revision)
+                     tuple(rescan_feature_facts(ticket.readings)), rescan_deadline, ticket.revision,
+                     round(rescan_worst_case, 8))

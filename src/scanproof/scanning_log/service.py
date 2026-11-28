@@ -3,17 +3,20 @@ from .contracts import rescan_Replay
 from .timeline import rescan_make_window, rescan_drop_overlaps, rescan_outstanding, rescan_visible_versions
 
 
-def rescan_for_decision(records, clock):
+def rescan_for_decision(records, clock, disputed=()):
     records = tuple(records)
+    # 有争议的 (卷号, 版本) 不进任何训练相关窗口；迟到记录仍由可见性时点过滤。
+    rescan_dispute_keys = frozenset(disputed)
     gap = timedelta(hours=clock.embargo_hours)
     rescan_fit = rescan_make_window(records, '训练', clock.opened, clock.fit_end, gap)
+    rescan_fit = rescan_drop_overlaps(rescan_fit, rescan_dispute_keys, 'DISPUTED_VERSION')
     if rescan_fit.count() < 12:
         raise ValueError('已成熟的训练单据少于 12 条')
     rescan_cal = rescan_make_window(records, '校准', clock.fit_end, clock.calibration_end, gap)
-    rescan_cal = rescan_drop_overlaps(rescan_cal, rescan_fit.row_keys())
+    rescan_cal = rescan_drop_overlaps(rescan_cal, rescan_fit.row_keys() | rescan_dispute_keys)
     rescan_audit = rescan_make_window(records, '留出', clock.calibration_end, clock.scored, gap)
     rescan_observed = rescan_fit.row_keys() | rescan_cal.row_keys()
-    rescan_audit = rescan_drop_overlaps(rescan_audit, rescan_observed)
+    rescan_audit = rescan_drop_overlaps(rescan_audit, rescan_observed | rescan_dispute_keys)
     live, rescan_carried = rescan_outstanding(records, clock.scored, rescan_observed | rescan_audit.row_keys())
     return rescan_Replay(rescan_fit, rescan_cal, rescan_audit, live, rescan_carried)
 

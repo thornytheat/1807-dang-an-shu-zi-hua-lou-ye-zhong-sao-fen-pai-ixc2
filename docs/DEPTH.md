@@ -27,9 +27,16 @@
 | TRAP-44 | 分布外警戒转人工 | 显式边界验证与可定位回执 | `src/scanproof/page_probes/service.py` | `tests/test_page_probes.py::test_ood_can_veto_a_high_point_forecast` |
 | TRAP-53 | 逐笔与批量推断一致 | 显式边界验证与可定位回执 | `src/scanproof/missing_boost/service.py` | `tests/test_missing_boost.py::test_batch_and_singleton_agree` |
 | TRAP-54 | 上游变化更新预览指纹 | 显式边界验证与可定位回执 | `src/scanproof/accession_log/service.py` | `tests/test_accession_log.py::test_changed_input_rejects_old_preview` |
+| TRAP-61 | 同版实测冲突被整卷吞掉 | 争议通道保留各份实测并继续试算 | `src/scanproof/volume_index/service.py` | `tests/test_dispute_rescan.py::test_live_dispute_volume_is_not_quarantined_but_enters_trial` |
+| TRAP-62 | 争议版本污染训练 | 按 `(卷号,版本)` 键从训练相关窗口剔除 | `src/scanproof/scanning_log/service.py` | `tests/test_dispute_rescan.py::test_disputed_versions_never_reach_training_windows` |
+| TRAP-63 | 各份实测处置不同却自动分派 | 处置分歧转人工且不占容量 | `src/scanproof/rescan_assignment/service.py` | `tests/test_dispute_rescan.py::test_disagreeing_dispositions_route_to_manual` |
+| TRAP-64 | 争议卷预留分钟按小值漏排 | 取各份实测最大用时作为预留 | `src/scanproof/rescan_assignment/contracts.py` | `tests/test_dispute_rescan.py::test_agreed_rescan_uses_max_minutes_across_measurements` |
+| TRAP-65 | 容量不足时贪心漏掉高风险卷 | 最坏情况总漏页风险 0/1 背包 | `src/scanproof/rescan_assignment/solver.py` | `tests/test_dispute_rescan.py::test_knapsack_minimizes_worst_case_missed_page_risk` |
+| TRAP-66 | 迟到实测提前影响试算 | 收件时点可见性过滤 | `src/scanproof/scanning_log/timeline.py` | `tests/test_dispute_rescan.py::test_late_measurement_is_invisible_before_receipt` |
 
 ## 对账与不变量规则
 
 - 扫描台分钟 = 已预留量 + 剩余量。
 - 预览绑定输入数据、建模结果和容量参数。签发凭当前版本比较并返回可回放快照。
-- 原始交付数量等于接收笔数和隔离笔数之和。
+- 原始交付数量等于接收笔数和隔离笔数之和；争议卷同时保留隔离回执与争议通道，物理交付行不重复计数。
+- 争议卷排入时预留量等于各份实测用时的最大值；容量背包目标为未排卷最坏情况漏页风险之和最小。

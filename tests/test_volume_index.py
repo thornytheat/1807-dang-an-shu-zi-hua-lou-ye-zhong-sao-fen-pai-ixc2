@@ -15,12 +15,17 @@ def test_delivery_conservation():
 
 
 def test_revision_collision_quarantines_both():
-    # TRAP-14
+    # TRAP-14：同卷同版冲突的每份实测都留隔离回执，同时进入争议通道而非整卷丢弃。
     rescan_batch = rescan_reconcile_delivery(rescan_DEFAULT_INPUT.read_bytes())
     rescan_conflicts = [row for row in rescan_batch.rejected if row.reason=='REVISION_CONFLICT']
-    assert len(rescan_conflicts)==2
-    assert rescan_conflicts[0].reference==rescan_conflicts[1].reference
-    assert all(rescan_entry.reference!=rescan_conflicts[0].reference for rescan_entry in rescan_batch.rows)
+    assert len(rescan_conflicts)==4
+    rescan_disputed_refs = {row.reference for row in rescan_conflicts}
+    assert rescan_disputed_refs == {'SCA-00016','SCA-00305'}
+    assert all(entry.reference in rescan_disputed_refs for entry in rescan_batch.disputes)
+    assert all(not any(rec.reference==entry.reference for rec in rescan_batch.rows) for entry in rescan_batch.disputes)
+    # 争议卷仍可被下游试算取到（不被整卷吞掉）。
+    dispute_refs = {record.reference for entry in rescan_batch.disputes for record in entry.variants}
+    assert dispute_refs == rescan_disputed_refs
 
 
 def test_duplicate_is_not_a_conflict():
@@ -66,7 +71,8 @@ def test_utf8_bom_repeated_header_has_own_reason():
     rescan_delivery = rescan_reconcile_delivery(rescan_DEFAULT_INPUT.read_bytes())
     rescan_repeated = [rescan_entry for rescan_entry in rescan_delivery.rejected if rescan_entry.reason=='REPEATED_HEADER']
     assert len(rescan_repeated)==1
-    assert rescan_repeated[0].row==rescan_delivery.delivery_count+1
+    # 分段表头位于原始 310 行交付之后（新争议行追加在文件末尾）。
+    assert rescan_repeated[0].row==311
     assert rescan_repeated[0].reference==''
 
 

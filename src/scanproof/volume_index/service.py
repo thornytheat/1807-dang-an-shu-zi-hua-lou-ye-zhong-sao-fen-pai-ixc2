@@ -1,6 +1,6 @@
 from collections import defaultdict
 from hashlib import sha256
-from .contracts import rescan_ImportBatch, rescan_Rejection
+from .contracts import rescan_ImportBatch, rescan_Rejection, rescan_Dispute
 from .parser import rescan_InvalidRow, rescan_parse_rows, rescan_parse_ticket
 
 
@@ -21,19 +21,26 @@ def rescan_reconcile_delivery(payload):
         else:
             rescan_indexed[rescan_record.identity()].append(rescan_record)
     rescan_accepted = []
+    rescan_disputes = []
     for key, rescan_versions in sorted(rescan_indexed.items()):
         rescan_branches = {rescan_item.payload() for rescan_item in rescan_versions}
         if len(rescan_branches) == 1:
+            # 同卷同版且内容一致：首笔入账，其余按重复投递隔离。
             rescan_accepted.append(rescan_versions[0])
             rescan_rejected = rescan_versions[1:]
             code = 'REDELIVERY'
+            for rescan_record in rescan_rejected:
+                rescan_quarantine.append(rescan_Rejection(rescan_record.row, key[0], code, f'修订 {key[1]}'))
         else:
-            rescan_rejected = rescan_versions
-            code = 'REVISION_CONFLICT'
-        for rescan_record in rescan_rejected:
-            rescan_quarantine.append(rescan_Rejection(rescan_record.row, key[0], code, f'修订 {key[1]}'))
-    rescan_result = rescan_ImportBatch(tuple(rescan_accepted), tuple(sorted(rescan_quarantine, key=lambda rescan_item: rescan_item.row)),
-                         rescan_delivery_count, sha256(payload).hexdigest())
+            # 同卷同版实测冲突：每份实测都保留，进入争议通道，由试算与人工裁决处理。
+            rescan_disputes.append(rescan_Dispute(key[0], key[1], tuple(sorted(rescan_versions, key=lambda item: item.row))))
+            for rescan_record in rescan_versions:
+                rescan_quarantine.append(rescan_Rejection(rescan_record.row, key[0], 'REVISION_CONFLICT', f'修订 {key[1]}'))
+    rescan_result = rescan_ImportBatch(
+        tuple(rescan_accepted),
+        tuple(sorted(rescan_quarantine, key=lambda rescan_item: rescan_item.row)),
+        rescan_delivery_count, sha256(payload).hexdigest(),
+        disputes=tuple(sorted(rescan_disputes, key=lambda item: (item.reference, item.revision))))
     if not rescan_result.reconciles:
         raise ValueError('导入笔数未对平')
     return rescan_result

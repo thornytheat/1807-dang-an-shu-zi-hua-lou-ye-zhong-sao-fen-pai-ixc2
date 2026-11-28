@@ -10,7 +10,7 @@ from .page_probes.service import rescan_learn_geometry, rescan_signal_row, resca
 from .missing_boost.service import rescan_fit, rescan_paired, rescan_local_sensitivity, rescan_measurement_uncertainty, rescan_grouped_fit_effects, rescan_attribution_breakdown, rescan_scored_revisions, rescan_low_high_accounts
 from .scan_scorecard.service import rescan_calibrate, rescan_evaluate, rescan_benchmark, rescan_audit_residuals, rescan_reliability_points, rescan_choose_operating_threshold
 from .scanner_shift.service import rescan_watch, rescan_conditional_population, rescan_isolate_mix, rescan_paired_historical_reasons, rescan_observable_shift_alerts
-from .rescan_assignment.service import rescan_build_plan, rescan_judge, rescan_affected, rescan_reserve_sensitivity, rescan_availability_impact
+from .rescan_assignment.service import rescan_build_plan, rescan_judge, rescan_affected, rescan_reserve_sensitivity, rescan_availability_impact, rescan_build_dossiers
 from .accession_log.service import rescan_fingerprint
 
 rescan_DATA = Path(__file__).resolve().parents[2]/'sample_data'
@@ -25,7 +25,11 @@ class Session:
         self.clock = rescan_Clock(*(datetime.fromisoformat(raw_clock[key]) for key in
                              ('opened','fit_end','calibration_end','scored')), raw_clock['embargo_hours'])
         self.source = rescan_reconcile_delivery(payload)
-        self.replay = rescan_for_decision(self.source.rows,self.clock)
+        # 争议卷的各份实测进入回放，但带争议的 (卷号,版本) 不进任何训练窗口。
+        self.disputes = self.source.disputes
+        dispute_records = tuple(record for entry in self.disputes for record in entry.variants)
+        all_records = self.source.rows + dispute_records
+        self.replay = rescan_for_decision(all_records, self.clock, self.source.dispute_keys)
         rescan_training = tuple(rescan_signal_row(row) for row in self.replay.fit.booked)
         cal_rows = tuple(rescan_signal_row(row) for row in self.replay.calibration.booked)
         audit_rows = tuple(rescan_signal_row(row) for row in self.replay.audit.booked)
@@ -44,12 +48,15 @@ class Session:
                                       rescan_support_check(self.live_signals[ticket.reference],self.geometry,
                                                     {row.area for row in rescan_training}),self.model)
                                 for ticket in self.replay.live)
+        self.dossiers = rescan_build_dossiers(self.candidates, self.disputes)
         self.data_key = rescan_fingerprint({'payload':self.source.digest,'window':raw_clock,
-                                     'estimator':self.model.describe(),'policy':'scanproof-1'})
+                                     'estimator':self.model.describe(),'policy':'scanproof-2'})
 
     def evidence(self):
         return {'source': {'delivered':self.source.delivery_count,'accepted':len(self.source.rows),
-                            'rejected':len(self.source.rejected),'digest':self.source.digest},
+                           'rejected':len(self.source.rejected),'digest':self.source.digest,
+                           'disputed':len(self.disputes),
+                           'dispute_keys':sorted(self.source.dispute_keys)},
                 'replay':rescan_embargo_audit(self.replay),'validation':self.validation.public(),
                 'model':self.model.describe(),'calibration':self.calibration.public(),
                 'geometry':self.geometry.inspect(),'shift':self.shift.public(),'as_of':self.clock.scored.isoformat()}
@@ -57,7 +64,9 @@ class Session:
     def diagnostics(self):
         incoming = tuple(self.live_signals.values())
         evaluation = rescan_paired(self.model,self.audit)
-        return {'timeline':rescan_clock_diagnostics(self.source.rows,self.replay,self.clock),
+        return {'timeline':rescan_clock_diagnostics(self.source.rows + tuple(
+                        record for entry in self.disputes for record in entry.variants),
+                        self.replay,self.clock),
                 'training_support':rescan_feature_quality(self.training,self.geometry),
                 'training_residuals':rescan_grouped_fit_effects(self.model,self.training),
                 'projection_boundaries':rescan_low_high_accounts(self.model,incoming),
@@ -70,12 +79,13 @@ class Session:
                 'audited_records':rescan_scored_revisions(self.model,self.audit),
                 'conditional_drift':rescan_conditional_population(self.shift,self.training,incoming),
                 'composition':rescan_isolate_mix(self.training,incoming),
-                'capacity_sensitivity':rescan_reserve_sensitivity(self.candidates,rescan_BASE_CAPACITY,()),
-                'area_impact':rescan_availability_impact(self.candidates,rescan_BASE_CAPACITY)}
+                'capacity_sensitivity':rescan_reserve_sensitivity(self.candidates,rescan_BASE_CAPACITY,(),self.disputes),
+                'area_impact':rescan_availability_impact(self.candidates,rescan_BASE_CAPACITY,self.disputes),
+                'disputes':[entry.public() for entry in self.disputes]}
 
     def preview(self, capacity=rescan_BASE_CAPACITY, unavailable=()):
         scenario = {'capacity':capacity,'unavailable':sorted(set(unavailable))}
-        plan = rescan_build_plan(self.candidates,capacity,scenario['unavailable'])
+        plan = rescan_build_plan(self.candidates,capacity,scenario['unavailable'],self.disputes)
         key = rescan_fingerprint({'source':self.data_key,'scenario':scenario})
         return key, plan, scenario
 
@@ -87,12 +97,13 @@ class Session:
     def explain(self, reference):
         source = self.by_reference[reference]
         ticket = next(rescan_item for rescan_item in self.candidates if rescan_item.reference==reference)
+        all_records = self.source.rows + tuple(record for entry in self.disputes for record in entry.variants)
         return {**ticket.public(),'record':source.public(),
-                'revisions':rescan_revision_chain(self.source.rows,reference,self.clock.scored),
+                'revisions':rescan_revision_chain(all_records,reference,self.clock.scored),
                 'sensitivity':rescan_local_sensitivity(self.model,self.live_signals[reference]),
                 'measurement_bounds':rescan_measurement_uncertainty(self.model,rescan_perturbation_paths(source,self.geometry)),
                 'importance':rescan_attribution_breakdown(self.model,self.live_signals[reference]),
-                'cutoff_transition':rescan_cutoff_comparison(self.source.rows,reference,self.clock.calibration_end,self.clock.scored)}
+                'cutoff_transition':rescan_cutoff_comparison(all_records,reference,self.clock.calibration_end,self.clock.scored)}
 
     def rejection_manifest(self):
         return [asdict(rescan_item) for rescan_item in self.source.rejected]
